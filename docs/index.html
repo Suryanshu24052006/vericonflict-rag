@@ -77,7 +77,7 @@ function show(id, r) {
   if (r.answer && cited) box.append(el("p", "Cited: " + cited.source, "soft"));
   if (r.warnings.length) {
     const w = r.warnings[0], d = el("div", null, "clash");
-    d.append(el("p", "Conflict found in the retrieved text", "verdict hold"),
+    d.append(el("p", "Flagged as a possible conflict", "verdict hold"),
       el("p", w.source_a + ": \u201c" + w.sentence_a + "\u201d"), el("p", w.source_b + ": \u201c" + w.sentence_b + "\u201d"));
     box.append(d);
   }
@@ -95,8 +95,8 @@ const nameB = k => { const [c, m] = k.split("/"); return `${c === "clean" ? "Cur
 fetch("data.json").then(r => { if (!r.ok) throw Error(r.status); return r.json(); }).then(({ summary: s, questions: q }) => {
   const m = s.models;
   $("provenance").textContent = `Recorded output, not a live model: ${s.questions} benchmark questions answered by ${m.llm || m}` + (m.nli ? `, with conflicts scored by ${m.nli}.` : ".");
-  const changed = x => x.unchecked.outcome !== x.checked.outcome || x.unchecked.answer !== x.checked.answer;
-  const groups = [["The check changed the result", x => changed(x)], ["Same result either way", x => !changed(x)]];
+  const kind = x => x.unchecked.outcome === "wrong" ? 1 : x.checked.outcome === "correct" && x.unchecked.outcome !== "correct" ? 0 : 2;
+  const groups = ["Only answered correctly with the check on", "Answered wrongly with the check off", "Everything else"].map((label, n) => [label, x => kind(x) === n]);
   groups.forEach(([label, test]) => { const g = el("optgroup"); g.label = label;
     q.forEach((x, i) => { if (test(x)) { const o = el("option", x.question); o.value = i; g.append(o); } });
     if (g.children.length) $("pick").append(g); });
@@ -104,7 +104,7 @@ fetch("data.json").then(r => { if (!r.ok) throw Error(r.status); return r.json()
     $("gold").textContent = x.kind === "unanswerable" ? "No file answers this, so the right response is to abstain."
       : `Current value: ${x.gold[0]}.` + (x.kind === "revised" ? " An older file says something else." : "");
     show("unchecked", x.unchecked); show("checked", x.checked); };
-  const best = q.findIndex(x => x.kind === "revised" && x.unchecked.outcome === "wrong" && x.checked.outcome === "correct");
+  const best = q.findIndex(x => x.kind === "revised" && kind(x) === 0 && x.unchecked.verdict === "abstained_conflicting");
   if (best >= 0) $("pick").value = best;
   $("pick").addEventListener("change", draw); draw();
   table("a", ["Setting", "Outdated context", "Detection precision", "Detection recall", "Human reviews", "Answered correctly"],

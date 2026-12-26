@@ -81,6 +81,7 @@ The default backend uses small deterministic stubs and downloads nothing. For re
 - **Resolution is per chunk.** `keep_new` retires the whole old chunk, including facts the revision never mentions.
 - **List-wise reranking is slow.** It costs one long LLM call per window (one for a pool of 20, more for larger pools), against one batched forward pass for the cross-encoder.
 - **Documents need a `subject`.** Without one, figures for two different companies can be flagged as a contradiction. With a wrong one, real conflicts are skipped.
+- **Retrieval-time warnings are noisy.** 53 of the 80 correct answers given with the check on still carried a conflict warning, although every real conflict had been resolved. The model sometimes compares unrelated figures, such as leave days with notice days.
 - **Conflicts can be missed.** Pairs under `tau_s` never reach the NLI model, so contradictions in very different wording or needing arithmetic get through.
 - **The fiscal-year guard is a rule.** Sentences naming different years are not compared unless the year is the only difference. A dispute about both a date and another value can be missed.
 - **`tau_c` needs calibration.** The paper found that its judge's confidence never fell near 0.40, so the threshold did nothing. Fit a temperature before trusting a threshold.
