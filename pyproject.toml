@@ -1,0 +1,68 @@
+[build-system]
+requires = ["hatchling==1.27.0"]
+build-backend = "hatchling.build"
+
+[project]
+name = "vericonflict-rag"
+version = "0.1.0"
+description = "Conflict-aware, abstaining hybrid RAG with claim-level citation verification and erasure-safe audit logs"
+readme = "README.md"
+requires-python = ">=3.12"
+license = "MIT"
+authors = [{ name = "Suryanshu Gautam Chandel" }]
+dependencies = [
+    "fastapi==0.168.5",
+    "numpy==2.5.5",
+    "pydantic==2.14.4",
+    "pydantic-settings==2.16.4",
+    "uvicorn==0.58.0",
+]
+
+[project.optional-dependencies]
+dev = [
+    "httpx==0.29.0",
+    "mypy==2.5.0",
+    "pytest==9.2.0",
+    "pytest-xdist==3.9.0",
+    "ruff==0.17.8",
+]
+# Ranges, not pins: Kaggle and Colab ship a CUDA build of torch that a pin would replace.
+ml = [
+    "accelerate>=1.10,<2",
+    "bitsandbytes>=0.48,<1",
+    "datasets>=4,<6",
+    "sentencepiece>=0.2,<1",
+    "torch>=2.6,<3",
+    "transformers>=5,<6",
+]
+gguf = ["llama-cpp-python>=0.3.8,<0.4"]
+
+[project.scripts]
+vericonflict-api = "vericonflict.api:main"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/vericonflict"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["scripts"]
+addopts = "-ra --strict-markers"
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP", "SIM", "RUF", "PT", "C4"]
+
+[tool.mypy]
+plugins = ["pydantic.mypy"]
+strict = true
+python_version = "3.12"
+files = ["src"]
+disallow_any_generics = false
+disallow_untyped_calls = false
+
+[[tool.mypy.overrides]]
+module = ["torch.*", "transformers.*", "llama_cpp.*"]
+ignore_missing_imports = true
