@@ -13,6 +13,7 @@ C. Naive Ragas-style judge scoring vs the hardened scorer under faults and injec
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import math
 import os
@@ -22,6 +23,7 @@ import tempfile
 import time
 from collections.abc import Callable, Sequence
 from concurrent.futures import ProcessPoolExecutor
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -32,6 +34,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from build_conflict_bench import Bench, Document, JudgeSample, Question, build
 
 from vericonflict.config import Backend, RerankMode, Settings
+from vericonflict.generator import LLM
 from vericonflict.ingest import Conflict, Resolution
 from vericonflict.metrics import (
     Outcome,
@@ -59,6 +62,37 @@ def with_ci(values: Sequence[float]) -> Row:
     low, high = bootstrap_ci(values, seed=SEED)
     mean = float(np.mean(values)) if len(values) else 0.0
     return {"mean": rounded(mean), "ci95": [rounded(low), rounded(high)], "n": len(values)}
+
+
+class MemoLLM:
+    """Reuses greedy outputs for identical prompts, on disk, so a long run can resume.
+
+    ``replayed_s`` accumulates the time each reused output originally took. Callers add it to
+    their own timing, so reported latency is what the query would have cost without the memo.
+    """
+
+    def __init__(self, llm: LLM, path: Path, identity: str) -> None:
+        self._llm, self._path, self._identity = llm, path, identity
+        self._seen: dict[str, tuple[str, float]] = {}
+        self.replayed_s = 0.0
+        if path.exists():
+            for line in path.read_text("utf-8").splitlines():
+                row = json.loads(line)
+                self._seen[row["key"]] = (row["output"], row["seconds"])
+
+    def complete(self, prompt: str) -> str:
+        key = hashlib.sha256(f"{self._identity}\0{prompt}".encode()).hexdigest()
+        if key in self._seen:
+            output, seconds = self._seen[key]
+            self.replayed_s += seconds
+            return output
+        start = time.perf_counter()
+        output = self._llm.complete(prompt)
+        seconds = time.perf_counter() - start
+        self._seen[key] = (output, seconds)
+        with self._path.open("a", encoding="utf-8", newline="\n") as handle:
+            handle.write(json.dumps({"key": key, "output": output, "seconds": seconds}) + "\n")
+        return output
 
 
 # -- Parts A and B: the full pipeline ----------------------------------------------------------
@@ -146,11 +180,16 @@ def ask(
     unresolved = any(s in t for s in stale for t in active)
     should_abstain = question.kind == "unanswerable" or unresolved
 
+    llm = engine.models.llm
+    replayed = llm.replayed_s if isinstance(llm, MemoLLM) else 0.0
     start = time.perf_counter()
     result = engine.query(question.question)
     latency = time.perf_counter() - start
+    if isinstance(llm, MemoLLM):
+        latency += llm.replayed_s - replayed
 
     answer = "" if result.abstained else result.message
+    titles = {c.chunk_id: c.title for c in result.context}
     correct = states(question.gold, answer) and not states(question.stale, answer)
     outcome = classify(abstained=result.abstained, should_abstain=should_abstain, correct=correct)
     ranks = [i for i, c in enumerate(result.context, start=1) if any(s in c.text for s in gold)]
@@ -166,7 +205,25 @@ def ask(
         "gold_in_context": bool(ranks),
         "reciprocal_rank": rounded(1 / ranks[0]) if ranks else 0.0,
         "contaminated": any(s in c.text for s in stale for c in result.context),
-        "warnings": len(result.warnings),
+        "claims": [
+            {
+                "text": c.text,
+                "status": c.status.value,
+                "source": titles.get(c.citation_chunk_id),
+                "contradicted_by": titles.get(c.contradicting_chunk_id or -1),
+            }
+            for c in result.claims
+        ],
+        "warnings": [
+            {
+                "source_a": titles[w.chunk_id_a],
+                "source_b": titles[w.chunk_id_b],
+                "sentence_a": w.sentence_a,
+                "sentence_b": w.sentence_b,
+                "score": rounded(w.score),
+            }
+            for w in result.warnings
+        ],
         "latency_s": latency,
     }
 
@@ -250,7 +307,9 @@ def eval_settings(mode: str) -> Settings:
     return Settings(backend=Backend(mode), seed=SEED, durable_writes=False)
 
 
-def pipeline_matrix(mode: str, bench: Bench, limit: int | None, log: Any) -> tuple[Row, Row]:
+def pipeline_matrix(
+    mode: str, bench: Bench, limit: int | None, log: Any, out: Path
+) -> tuple[Row, Row]:
     names = list(conditions())
     results: list[tuple[Row, list[Row]]]
     if mode == "mock":
@@ -259,10 +318,15 @@ def pipeline_matrix(mode: str, bench: Bench, limit: int | None, log: Any) -> tup
     else:
         settings = eval_settings(mode)
         models = Models.load(settings, with_scorer=True)
+        identity = f"{settings.llm_model}|{settings.llm_quantization}|{settings.llm_max_new_tokens}"
+        memo = MemoLLM(models.llm, out / "llm_cache.jsonl", identity)
+        models = replace(models, llm=memo)
         results = []
         for name in names:
             print(f"running {name}", flush=True)
+            start = time.perf_counter()
             results.append(run_condition(name, settings, models, bench, limit))
+            print(f"  {time.perf_counter() - start:.0f} s", flush=True)
     summaries = {}
     for name, (summary, rows) in zip(names, results, strict=True):
         summaries[name] = summary
@@ -497,7 +561,7 @@ def main() -> int:
     out: Path = args.out or Path("results") / args.mode
     out.mkdir(parents=True, exist_ok=True)
     with (out / "log.jsonl").open("w", encoding="utf-8", newline="\n") as log:
-        part_a, part_b = pipeline_matrix(args.mode, bench, args.limit, log)
+        part_a, part_b = pipeline_matrix(args.mode, bench, args.limit, log, out)
         part_c = evaluator_matrix(bench, log)
     summary: Row = {
         "mode": args.mode,

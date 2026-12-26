@@ -10,3 +10,4 @@ models/
 .env
 results/**/log.jsonl
 eval-out/
+results/**/llm_cache.jsonl
