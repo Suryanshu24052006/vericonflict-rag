@@ -25,6 +25,7 @@ CREATE TABLE IF NOT EXISTS documents (
     doc_id       TEXT PRIMARY KEY,
     principal_id TEXT NOT NULL,
     title        TEXT NOT NULL,
+    subject      TEXT,
     doc_hash     TEXT NOT NULL,
     created_at   TEXT NOT NULL
 );

@@ -15,6 +15,7 @@ from vericonflict.conflict_model import (
     NLIScore,
     fit_temperature,
     same_scope,
+    same_subject,
 )
 from vericonflict.generator import Claim, GeneratedAnswer
 from vericonflict.ingest import AlreadyResolvedError, Resolution, chunk_text
@@ -40,7 +41,7 @@ ASK = "How many days of paid parental leave does Kavya Motors grant?"
 
 
 def chunk(chunk_id: int, text: str, doc: str | None = None, dense: float = 0.0) -> RetrievedChunk:
-    return RetrievedChunk(chunk_id, doc or f"d{chunk_id}", "h", "t", text, dense, 0.0)
+    return RetrievedChunk(chunk_id, doc or f"d{chunk_id}", "h", "t", None, text, dense, 0.0)
 
 
 # -- chunking
@@ -113,6 +114,29 @@ def test_other_fiscal_years_are_not_conflicts() -> None:
     assert not same_scope("Revenue was 5 crore in FY2024.", "Revenue was 9 crore in FY2025.")
     assert same_scope("The lease was signed in 2021.", "The lease was signed in 2022.")
     assert same_scope("Revenue was 5 crore.", "Revenue was 9 crore in FY2025.")
+
+
+def test_different_subjects_are_not_conflicts_but_the_same_subject_is(
+    make_engine: Callable[..., Engine],
+) -> None:
+    engine = make_engine()
+    other = "Zephyr Foods grants 120 days of paid parental leave."
+    for text, subject in ((LEAVE.format(90), "Kavya Motors"), (other, "Zephyr Foods")):
+        result = engine.ingestor.ingest(text=text, title="t", principal_id="p", subject=subject)
+        assert result.conflicts == []
+    answer = engine.query(ASK)
+    assert (answer.verdict, answer.warnings) == ("answered", [])
+    revised = engine.ingestor.ingest(
+        text=LEAVE.format(150), title="t", principal_id="p", subject="kavya motors "
+    )
+    assert len(revised.conflicts) == 1
+
+
+def test_unknown_or_mentioned_subjects_stay_in_scope() -> None:
+    a, b = LEAVE.format(90), LEAVE.format(120)
+    assert same_subject(a, b, (None, "Zephyr Foods"))
+    assert same_subject(a, b, ("Kavya Motors", "Zephyr Foods"))  # a report about another company
+    assert not same_subject("It is 9.", "It is 12.", ("Kavya Motors", "Zephyr Foods"))
 
 
 def test_temperature_softens_overconfident_scores() -> None:
@@ -270,10 +294,17 @@ def test_abstention_f1_counts_both_error_types() -> None:
     assert abstention_f1(outcomes, [True, False, True]) == pytest.approx(0.5)
 
 
+def test_nothing_answered_has_no_accuracy() -> None:
+    assert selective_accuracy([Outcome.VALID_ABSTENTION]) is None
+    assert risk_coverage_auc([], []) is None
+
+
 def test_risk_coverage_auc() -> None:
     good = risk_coverage_auc([0.9, 0.8, 0.1], [False, False, True])
     bad = risk_coverage_auc([0.1, 0.2, 0.9], [False, False, True])
     assert good == pytest.approx(1 / 9)
+    assert good is not None
+    assert bad is not None
     assert good < bad
     tied = [risk_coverage_auc([0.5, 0.5], w) for w in ([True, False], [False, True])]
     assert tied == [0.5, 0.5]

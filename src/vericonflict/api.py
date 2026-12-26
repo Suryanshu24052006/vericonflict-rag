@@ -32,6 +32,7 @@ class IngestRequest(_Body):
     principal_id: PrincipalId
     title: str = Field(min_length=1, max_length=300)
     text: str = Field(min_length=1, max_length=2_000_000)
+    subject: str | None = Field(None, max_length=200)
 
 
 class ResolveRequest(_Body):
@@ -83,7 +84,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         """Store a document. Contradicting chunks stay out of retrieval until resolved."""
         try:
             result = engine.ingestor.ingest(
-                text=body.text, title=body.title, principal_id=body.principal_id
+                text=body.text,
+                title=body.title,
+                principal_id=body.principal_id,
+                subject=body.subject,
             )
         except EmptyDocumentError as exc:
             raise HTTPException(422, str(exc)) from exc

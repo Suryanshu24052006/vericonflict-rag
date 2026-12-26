@@ -8,7 +8,7 @@ from typing import Protocol
 
 import numpy as np
 
-from .textutil import NAME, content_tokens, is_number, overlap, split_sentences, tokens, years
+from .textutil import content_tokens, is_number, overlap, split_sentences, tokens, years
 
 
 @dataclass(frozen=True)
@@ -32,7 +32,7 @@ class MockNLI:
 
     High word overlap with a different number, polarity or single swapped word scores as
     contradiction, scaled by overlap so that threshold sweeps have something to act on.
-    Sentences whose first two-word names differ are neutral, as a competent model would say.
+    Like real NLI models, it calls differing figures for two companies a contradiction.
     """
 
     def predict(self, pairs: Sequence[tuple[str, str]]) -> list[NLIScore]:
@@ -50,9 +50,6 @@ class MockNLI:
         words = overlap(hyp_words, prem_words)
         hyp_numbers, prem_numbers = hyp - hyp_words, prem - prem_words
         flipped = bool(_NEGATIONS & set(tokens(hypothesis))) != bool(_NEGATIONS & set(tokens(best)))
-        names = NAME.search(best), NAME.search(hypothesis)
-        if names[0] and names[1] and names[0][0] != names[1][0]:
-            return NLIScore(0.02, 0.96, 0.02)
         number_clash = bool(hyp_numbers - prem_numbers) and bool(prem_numbers - hyp_numbers)
 
         if words >= 0.5 and (number_clash or flipped):
@@ -164,9 +161,33 @@ def same_scope(a: str, b: str) -> bool:
     return without_years(a, years_a) == without_years(b, years_b)
 
 
-def conflict_scores(model: NLIModel, pairs: Sequence[tuple[str, str]]) -> list[float]:
+Subjects = tuple[str | None, str | None]
+
+
+def same_subject(a: str, b: str, subjects: Subjects) -> bool:
+    """False when two sentences come from documents about different things.
+
+    NLI models call "Acme grants 90 days" and "Zenith grants 120 days" a contradiction. A pair
+    stays in scope if either subject is unknown, or if one sentence names the other's subject.
+    """
+    first, second = (s.casefold().strip() if s else "" for s in subjects)
+    if not first or not second or first == second:
+        return True
+    return second in a.casefold() or first in b.casefold()
+
+
+def conflict_scores(
+    model: NLIModel,
+    pairs: Sequence[tuple[str, str]],
+    subjects: Sequence[Subjects] | None = None,
+) -> list[float]:
     """Symmetric contradiction score: contradiction has no direction, NLI models do."""
-    in_scope = [i for i, (a, b) in enumerate(pairs) if same_scope(a, b)]
+    about = subjects if subjects is not None else [(None, None)] * len(pairs)
+    in_scope = [
+        i
+        for i, ((a, b), who) in enumerate(zip(pairs, about, strict=True))
+        if same_subject(a, b, who) and same_scope(a, b)
+    ]
     both = [pairs[i] for i in in_scope] + [(pairs[i][1], pairs[i][0]) for i in in_scope]
     predicted = model.predict(both) if both else []
     scores = [0.0] * len(pairs)

@@ -20,6 +20,7 @@ class RetrievedChunk:
     doc_id: str
     doc_hash: str
     title: str
+    subject: str | None
     text: str
     dense_score: float
     rrf_score: float
@@ -153,7 +154,7 @@ class HybridRetriever:
             rows = {
                 row["chunk_id"]: row
                 for row in conn.execute(
-                    "SELECT chunk_id, doc_id, doc_hash, title, text FROM chunks"
+                    "SELECT chunk_id, doc_id, doc_hash, title, subject, text FROM chunks"
                     " JOIN documents USING (doc_id) WHERE state = 'active'"
                     f" AND chunk_id IN ({marks})",
                     ranked,

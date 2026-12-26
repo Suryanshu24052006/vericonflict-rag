@@ -64,20 +64,20 @@ def abstention_f1(outcomes: Sequence[Outcome], should_abstain: Sequence[bool]) -
     return 2 * tp / (predicted + actual)
 
 
-def selective_accuracy(outcomes: Sequence[Outcome]) -> float:
+def selective_accuracy(outcomes: Sequence[Outcome]) -> float | None:
     """Accuracy over answered questions only, so abstaining is not scored as a wrong answer."""
     answered = [o for o in outcomes if o in (Outcome.CORRECT, Outcome.WRONG)]
-    return sum(o is Outcome.CORRECT for o in answered) / len(answered) if answered else 0.0
+    return sum(o is Outcome.CORRECT for o in answered) / len(answered) if answered else None
 
 
-def risk_coverage_auc(confidences: Sequence[float], wrong: Sequence[bool]) -> float:
+def risk_coverage_auc(confidences: Sequence[float], wrong: Sequence[bool]) -> float | None:
     """Mean error rate over every coverage level, most confident first. Lower is better.
 
-    Pass answered questions only. Tied confidences contribute their expected order, so the result
-    does not depend on how the inputs happen to be sorted.
+    Pass answered questions only. None if there are none: 0 would read as a perfect score. Tied
+    confidences contribute their expected order, so input order does not affect the result.
     """
     if not confidences:
-        return 0.0
+        return None
     confidence, error = np.asarray(confidences, float), np.asarray(wrong, float)
     risks: list[float] = []
     seen, errors = 0, 0.0

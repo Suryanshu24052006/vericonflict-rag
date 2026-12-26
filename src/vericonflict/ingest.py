@@ -103,8 +103,13 @@ class Ingestor:
     def __init__(self, db: Database, embedder: Embedder, nli: NLIModel, settings: Settings) -> None:
         self._db, self._embedder, self._nli, self._settings = db, embedder, nli, settings
 
-    def ingest(self, *, text: str, title: str, principal_id: str) -> IngestResult:
+    def ingest(
+        self, *, text: str, title: str, principal_id: str, subject: str | None = None
+    ) -> IngestResult:
         """Store a document. Chunks that contradict another file are held back as ``pending``.
+
+        ``subject`` names what the document is about, such as a company. Documents with different
+        subjects are not compared unless one mentions the other.
 
         Embedding runs in the caller's thread. The conflict search runs inside the write
         transaction: otherwise two contradictory uploads could each miss the other.
@@ -115,15 +120,18 @@ class Ingestor:
         if not chunks:
             raise EmptyDocumentError("document has no visible text")
         prepared = self._prepare(chunks)
+        about = strip_invisible(subject).strip() or None if subject else None
         doc_id, doc_hash = uuid.uuid4().hex, salted_doc_hash(clean)
 
         def job(conn: sqlite3.Connection) -> IngestResult:
             if self._db.erasure_epoch(principal_id) != epoch:
                 raise ErasedDuringIngestError("principal was erased while this upload was running")
-            found = self._find_conflicts(conn, prepared) if self._settings.conflict_check else {}
+            found = (
+                self._find_conflicts(conn, prepared, about) if self._settings.conflict_check else {}
+            )
             conn.execute(
-                "INSERT INTO documents VALUES (?, ?, ?, ?, ?)",
-                (doc_id, principal_id, strip_invisible(title), doc_hash, utcnow()),
+                "INSERT INTO documents VALUES (?, ?, ?, ?, ?, ?)",
+                (doc_id, principal_id, strip_invisible(title), about, doc_hash, utcnow()),
             )
             chunk_ids: list[int] = []
             conflicts: list[Conflict] = []
@@ -167,7 +175,7 @@ class Ingestor:
         return prepared
 
     def _find_conflicts(
-        self, conn: sqlite3.Connection, prepared: Sequence[_Prepared]
+        self, conn: sqlite3.Connection, prepared: Sequence[_Prepared], subject: str | None
     ) -> dict[int, list[tuple[int, str, float, float]]]:
         """Return ``{new_ord: [(old_chunk_id, old_text, score, similarity)]}``.
 
@@ -175,7 +183,8 @@ class Ingestor:
         Pending chunks are searched too, so a third revision also conflicts with a queued second.
         """
         rows = conn.execute(
-            "SELECT chunk_id, text, embedding FROM chunks WHERE state IN ('active', 'pending')"
+            "SELECT chunk_id, text, embedding, subject FROM chunks JOIN documents USING (doc_id)"
+            " WHERE state IN ('active', 'pending')"
             " ORDER BY chunk_id"
         ).fetchall()
         if not rows:
@@ -201,7 +210,8 @@ class Ingestor:
                         candidates.append((ord_, i, value))
                         pairs.append((old_sentences[int(best)], item.sentences[s]))
         best_pair: dict[tuple[int, int], tuple[float, float]] = {}
-        scores = conflict_scores(self._nli, pairs)
+        subjects = [(rows[i]["subject"], subject) for _, i, _ in candidates]
+        scores = conflict_scores(self._nli, pairs, subjects)
         for (ord_, i, value), score in zip(candidates, scores, strict=True):
             if score >= self._settings.tau_c:
                 best_pair[ord_, i] = max(best_pair.get((ord_, i), (0.0, 0.0)), (score, value))

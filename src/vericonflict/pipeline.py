@@ -106,7 +106,11 @@ class Engine:
             for j in range(i + 1, len(sentences))
             if owners[i].doc_id != owners[j].doc_id and similarity[i, j] >= self.settings.tau_s
         ]
-        scores = conflict_scores(self.models.nli, [(sentences[i], sentences[j]) for i, j in pairs])
+        scores = conflict_scores(
+            self.models.nli,
+            [(sentences[i], sentences[j]) for i, j in pairs],
+            [(owners[i].subject, owners[j].subject) for i, j in pairs],
+        )
         best: dict[tuple[int, int], ConflictWarning] = {}
         for (i, j), score in zip(pairs, scores, strict=True):
             key = (owners[i].chunk_id, owners[j].chunk_id)

@@ -94,10 +94,12 @@ class ClaimVerifier:
         return Verification(verified)
 
     def _contradicted_by(self, claim: Claim, chunks: Sequence[RetrievedChunk]) -> int | None:
-        cited_doc = next(c.doc_id for c in chunks if c.chunk_id == claim.citation_chunk_id)
-        others = [c for c in chunks if c.doc_id != cited_doc]
+        cited = next(c for c in chunks if c.chunk_id == claim.citation_chunk_id)
+        others = [c for c in chunks if c.doc_id != cited.doc_id]
         scores = conflict_scores(
-            self._nli, [(closest_sentence(claim.text, c.text), claim.text) for c in others]
+            self._nli,
+            [(closest_sentence(claim.text, c.text), claim.text) for c in others],
+            [(c.subject, cited.subject) for c in others],
         )
         if not scores or max(scores) < self._tau_c:
             return None

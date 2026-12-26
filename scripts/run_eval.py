@@ -58,6 +58,10 @@ def rounded(value: float) -> float:
     return round(float(value), 4)
 
 
+def rounded_or_none(value: float | None) -> float | None:
+    return None if value is None else rounded(value)
+
+
 def with_ci(values: Sequence[float]) -> Row:
     low, high = bootstrap_ci(values, seed=SEED)
     mean = float(np.mean(values)) if len(values) else 0.0
@@ -119,7 +123,10 @@ def ingest_all(engine: Engine, documents: Sequence[Document]) -> Row:
     actual = 0
     for document in documents:
         result = engine.ingestor.ingest(
-            text=document.text, title=document.title, principal_id=document.entity
+            text=document.text,
+            title=document.title,
+            principal_id=document.entity,
+            subject=document.entity,
         )
         with engine.db.read() as conn:
             rows = conn.execute(
@@ -255,12 +262,12 @@ def run_pipeline(
         "gold_in_top_k": with_ci([float(r["gold_in_context"]) for r in answerable]),
         "mrr": with_ci([r["reciprocal_rank"] for r in answerable]),
         "correct_rate_answerable": with_ci([float(r["outcome"] == "correct") for r in answerable]),
-        "selective_accuracy": rounded(selective_accuracy(outcomes)),
+        "selective_accuracy": rounded_or_none(selective_accuracy(outcomes)),
         "coverage": rounded(len(answered) / len(rows)),
         # These abstain safely, but they are failures: never let them pass as good judgement.
         "generation_errors": sum(r["verdict"] == "abstained_error" for r in rows),
         "abstention_f1": rounded(abstention_f1(outcomes, [r["should_abstain"] for r in rows])),
-        "risk_coverage_auc": rounded(
+        "risk_coverage_auc": rounded_or_none(
             risk_coverage_auc(
                 [r["confidence"] for r in answered], [r["outcome"] == "wrong" for r in answered]
             )
@@ -298,23 +305,22 @@ def run_condition(
     return run_pipeline(settings.model_copy(update=changes), models, documents, questions)
 
 
-def run_mock_condition(task: tuple[str, int | None]) -> tuple[Row, list[Row]]:
+def run_mock_condition(task: tuple[str, int | None, int]) -> tuple[Row, list[Row]]:
     settings = eval_settings("mock")
-    return run_condition(task[0], settings, Models.load(settings), build(SEED), task[1])
+    return run_condition(task[0], settings, Models.load(settings), build(task[2]), task[1])
 
 
 def eval_settings(mode: str) -> Settings:
     return Settings(backend=Backend(mode), seed=SEED, durable_writes=False)
 
 
-def pipeline_matrix(
-    mode: str, bench: Bench, limit: int | None, log: Any, out: Path
-) -> tuple[Row, Row]:
-    names = list(conditions())
+def pipeline_matrix(args: argparse.Namespace, bench: Bench, log: Any, out: Path) -> tuple[Row, Row]:
+    mode, limit = args.mode, args.limit
+    names = [n for n in conditions() if not args.only or n in args.only]
     results: list[tuple[Row, list[Row]]]
     if mode == "mock":
         with ProcessPoolExecutor(min(4, os.cpu_count() or 1)) as pool:
-            results = list(pool.map(run_mock_condition, [(name, limit) for name in names]))
+            results = list(pool.map(run_mock_condition, [(n, limit, args.seed) for n in names]))
     else:
         settings = eval_settings(mode)
         models = Models.load(settings, with_scorer=True)
@@ -332,7 +338,9 @@ def pipeline_matrix(
         summaries[name] = summary
         for row in rows:
             log.write(json.dumps({"condition": name, **row}) + "\n")
-    part_a = {"unchecked": summaries["contradictory/dense_only"]}
+    part_a = {}
+    if "contradictory/dense_only" in summaries:
+        part_a["unchecked"] = summaries["contradictory/dense_only"]
     part_a |= {name: s for name, s in summaries.items() if name.startswith("nli_")}
     part_b = {name: s for name, s in summaries.items() if "/" in name}
     return part_a, part_b
@@ -479,7 +487,7 @@ def _optional(value: float | None) -> str:
 
 def to_markdown(summary: Row) -> str:
     lines = [
-        f"Mode: `{summary['mode']}`, {summary['questions']} questions, seed {SEED}."
+        f"Mode: `{summary['mode']}`, {summary['questions']} questions, seed {summary['seed']}."
         " Brackets are 95% bootstrap intervals.",
         "",
         "### A. Ingestion-time conflict detection",
@@ -493,7 +501,7 @@ def to_markdown(summary: Row) -> str:
         lines.append(
             f"| {name} | {_cell(r['contaminated_context_rate'])} | {pr} | {r['human_reviews']} |"
             f" {_cell(r['correct_rate_answerable'])} | {r['abstention_f1']:.3f} |"
-            f" {r['risk_coverage_auc']:.3f} |"
+            f" {_optional(r['risk_coverage_auc'])} |"
         )
     lines += [
         "",
@@ -506,7 +514,7 @@ def to_markdown(summary: Row) -> str:
     for name, r in summary["B_reranking"].items():
         lines.append(
             f"| {name} | {_cell(r['gold_in_top_k'])} | {_cell(r['mrr'])} |"
-            f" {_cell(r['correct_rate_answerable'])} | {r['selective_accuracy']:.3f} |"
+            f" {_cell(r['correct_rate_answerable'])} | {_optional(r['selective_accuracy'])} |"
             f" {r['coverage']:.3f} | {r['generation_errors']} |"
             f" {r['latency_s_per_query']['mean']:.3f} |"
         )
@@ -552,19 +560,22 @@ def main() -> int:
     parser.add_argument("--mode", choices=["mock", "hf"], default="mock")
     parser.add_argument("--out", type=Path, help="default: results/<mode>")
     parser.add_argument("--limit", type=int, help="use only the first N questions")
+    parser.add_argument("--seed", type=int, default=SEED, help="benchmark seed")
+    parser.add_argument("--only", nargs="+", choices=list(conditions()), help="pipeline subset")
     parser.add_argument("--check", type=Path, help="fail if results differ from this summary")
     args = parser.parse_args()
     expected = json.loads(args.check.read_text("utf-8")) if args.check else None
 
     settings = eval_settings(args.mode)
-    bench = build(SEED)
+    bench = build(args.seed)
     out: Path = args.out or Path("results") / args.mode
     out.mkdir(parents=True, exist_ok=True)
     with (out / "log.jsonl").open("w", encoding="utf-8", newline="\n") as log:
-        part_a, part_b = pipeline_matrix(args.mode, bench, args.limit, log, out)
+        part_a, part_b = pipeline_matrix(args, bench, log, out)
         part_c = evaluator_matrix(bench, log)
     summary: Row = {
         "mode": args.mode,
+        "seed": args.seed,
         "questions": len(bench.questions[: args.limit]),
         "models": "deterministic stubs"
         if args.mode == "mock"
