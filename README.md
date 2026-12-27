@@ -4,6 +4,10 @@
 
 [**Live demo**](https://suryanshu24052006.github.io/vericonflict-rag/) · [Design notes](DESIGN.md) · [![CI](https://github.com/Suryanshu24052006/vericonflict-rag/actions/workflows/ci.yml/badge.svg)](https://github.com/Suryanshu24052006/vericonflict-rag/actions/workflows/ci.yml)
 
+[![Animated 3D diagram of how vericonflict-rag works](docs/how-it-works-3d.webp)](https://suryanshu24052006.github.io/Suryanshu24052006/#vericonflict)
+
+<sub>The dots show data moving through the system. Click the diagram to rotate it in 3D.</sub>
+
 ## The problem
 
 Company documents get revised. Ordinary retrieval-augmented generation (RAG) retrieves the old version alongside the new one and answers from either, with a citation that looks fine.
