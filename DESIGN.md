@@ -1,6 +1,6 @@
 # Design notes
 
-The [README](README.md) has the overview and the real-model results.
+The [README](README.md) has the overview and the real-model results. "The paper" in these notes is [Conflict-Aware Retrieval-Augmented Generation](https://arxiv.org/abs/2611.41367) (Zahweh, Hasan and Chehab, 2026), whose conflict check at upload this project follows.
 
 ## How it works
 

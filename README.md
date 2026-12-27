@@ -40,6 +40,8 @@ These results assume a reviewer who always resolves conflicts correctly and docu
 - **Scores itself honestly.** The evaluator fixes all five defects reported in [ragas issue 2992](https://github.com/vibrantlabsai/ragas/issues/2992), each with a regression test.
 - **Forgets people on request.** Erasure removes a person's text from the database files and keeps only an anonymous, tamper-evident log, modelled on India's DPDP rules. See the [legal caveat](DESIGN.md#erasure-and-audit-under-indias-dpdp-rules).
 
+The conflict check at upload and the reranker comparison follow the paper [Conflict-Aware Retrieval-Augmented Generation](https://arxiv.org/abs/2611.41367) (Zahweh, Hasan and Chehab, 2026). This is an independent implementation.
+
 **Built with** Python, FastAPI, SQLite (FTS5, WAL), Pydantic v2, PyTorch, Hugging Face Transformers. No LangChain or LlamaIndex.
 
 ## Try it
@@ -61,6 +63,7 @@ The default backend uses small deterministic stubs and downloads nothing. For re
 - **Warnings are noisy.** 53 of the 80 correct answers still carried a conflict warning, although every real conflict had been resolved.
 - **Small models break the JSON format.** 30 of 200 outputs were unusable. The engine abstains on them.
 - **Grounded is not the same as relevant.** The verifier confirms that a claim is in its citation, not that it answers the question.
+- **Injection flags are a heuristic.** The pattern misses paraphrases, and a real model may still follow instructions hidden in a document.
 
 The [design notes](DESIGN.md#known-failure-modes-and-limitations) have the full list, with causes.
 
