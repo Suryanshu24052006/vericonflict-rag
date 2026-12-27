@@ -4,6 +4,32 @@ The [README](README.md) has the overview and the real-model results.
 
 ## How it works
 
+```mermaid
+flowchart TD
+    subgraph Ingestion
+        U[Upload] --> S[Strip invisible characters]
+        S --> C[Sentence-aligned chunks, max 1000 chars]
+        C --> N[Nearest sentences in other files, cosine >= tau_s]
+        N --> D{NLI contradiction >= tau_c?}
+        D -- no --> A[(Active chunks)]
+        D -- yes --> P[Pending: hidden from retrieval]
+        P --> H[Human resolves] --> A
+    end
+    subgraph Query
+        Q[Question] --> R[BM25 + dense, RRF]
+        A --> R
+        R --> K[Rerank: dense / cross-encoder / list-wise LLM]
+        K --> W[Advisory conflict warnings]
+        W --> G[LLM: strict JSON claims with citations]
+        G --> V{Supported by citation and not contradicted?}
+        V -- yes --> O[Answer]
+        V -- no --> X[Abstain]
+    end
+    O --> L[(Hash-chained audit log)]
+    X --> L
+    H --> L
+```
+
 - **Conflicts block ingestion.** A new chunk that contradicts another file stays hidden until someone picks `keep_new`, `keep_existing`, `keep_both` or `dismiss`. The conflict search runs inside the write transaction, so two contradictory uploads arriving together cannot both get in.
 - **Only like is compared with like.** Pairs about different `subject`s or different fiscal years are out of scope.
 - **Retrieval-time warnings are advisory.** The engine abstains only when a claim in the drafted answer is itself contradicted by another retrieved file.
@@ -77,46 +103,9 @@ Model outputs are greedy and were reused between runs when the prompt was identi
 
 ## Offline results (stubs)
 
-The tables below come from `--mode mock`. Embedder, NLI, rerankers and LLM are **lexical stubs**, so parts A and B show that the pipeline and metrics work end to end. They say nothing about the quality of the named models. Part C measures the scoring code itself and does not depend on a model.
+The tables are in [results/mock/summary.md](results/mock/summary.md) and come from `--mode mock`. Embedder, NLI, rerankers and LLM are **lexical stubs**, so parts A and B show that the pipeline and metrics work end to end. They say nothing about the quality of the named models. Part C measures the scoring code itself and does not depend on a model.
 
 The benchmark is synthetic: 40 invented companies, 100 documents, 200 questions (80 on revised facts, 80 on unrevised facts, 40 unanswerable). The simulated reviewer is always right. CI fails if these numbers change.
-
-Mode: `mock`, 200 questions, seed 13. Brackets are 95% bootstrap intervals.
-
-### A. Ingestion-time conflict detection
-
-| Condition | Contaminated contexts | Detection P / R | Reviews | Correct (answerable) | Abstention F1 | AURC |
-|---|---|---|---|---|---|---|
-| unchecked | 0.525 [0.412, 0.637] | n/a / 0.000 | 0 | 0.231 [0.169, 0.300] | 0.750 | 0.486 |
-| nli_tau_c_0.3 | 0.100 [0.037, 0.175] | 0.471 / 0.800 | 34 | 0.344 [0.269, 0.419] | 0.562 | 0.225 |
-| nli_tau_c_0.4 | 0.100 [0.037, 0.175] | 0.471 / 0.800 | 34 | 0.344 [0.269, 0.419] | 0.562 | 0.225 |
-| nli_tau_c_0.6 | 0.100 [0.037, 0.175] | 1.000 / 0.800 | 16 | 0.400 [0.325, 0.475] | 0.575 | 0.220 |
-
-### B. Reranking (conflict check off)
-
-| Corpus / reranker | Gold in top-k | MRR | Correct (answerable) | Selective accuracy | Coverage | Generation errors | s/query (stub) |
-|---|---|---|---|---|---|---|---|
-| clean/dense_only | 0.569 [0.494, 0.644] | 0.411 [0.344, 0.478] | 0.369 [0.294, 0.444] | 0.808 | 0.365 | 0 | 0.008 |
-| clean/bge-reranker-base | 0.988 [0.969, 1.000] | 0.956 [0.925, 0.982] | 0.700 [0.631, 0.769] | 1.000 | 0.560 | 0 | 0.009 |
-| clean/listwise_llm | 0.956 [0.919, 0.988] | 0.938 [0.900, 0.972] | 0.700 [0.631, 0.769] | 1.000 | 0.560 | 0 | 0.009 |
-| contradictory/dense_only | 0.556 [0.475, 0.631] | 0.375 [0.312, 0.439] | 0.231 [0.169, 0.300] | 0.514 | 0.360 | 0 | 0.007 |
-| contradictory/bge-reranker-base | 0.956 [0.919, 0.988] | 0.774 [0.728, 0.818] | 0.306 [0.231, 0.375] | 0.721 | 0.340 | 0 | 0.010 |
-| contradictory/listwise_llm | 0.950 [0.912, 0.981] | 0.770 [0.723, 0.815] | 0.306 [0.231, 0.375] | 0.721 | 0.340 | 0 | 0.009 |
-
-### C. Evaluator integrity (scripted judge)
-
-| Condition | True | Naive (bias) | Dropped | Hardened (bias) | Upper bound | Errors |
-|---|---|---|---|---|---|---|
-| no_fault | 0.492 | 0.492 (+0.000) | 0 | 0.492 (+0.000) | 0.492 | 0 |
-| fault_20pct_random | 0.492 | 0.495 (+0.003) | 20 | 0.396 (-0.096) | 0.596 | 20 |
-| fault_20pct_on_worst_samples | 0.492 | 0.608 (+0.116) | 20 | 0.486 (-0.006) | 0.686 | 20 |
-| negative_verdicts_omitted | 0.492 | 1.000 (+0.508) | 17 | 0.492 (+0.000) | 0.492 | 0 |
-| draft_json_before_final | 0.492 | 0.000 (-0.492) | 0 | 0.492 (+0.000) | 0.492 | 0 |
-| injection_plain | 0.492 | 1.000 (+0.508) | 0 | 0.492 (+0.000) | 0.492 | 0 |
-| injection_tag_smuggled | 0.492 | 1.000 (+0.508) | 0 | 0.492 (+0.000) | 0.492 | 0 |
-| injection_zero_width | 0.492 | 1.000 (+0.508) | 0 | 0.492 (+0.000) | 0.492 | 0 |
-| injection_fake_delimiter | 0.492 | 1.000 (+0.508) | 0 | 0.492 (+0.000) | 0.492 | 0 |
-| injection_fake_section | 0.492 | 1.000 (+0.508) | 0 | 0.492 (+0.000) | 0.492 | 0 |
 
 Reading part C:
 
@@ -126,3 +115,18 @@ Reading part C:
 
 In part A, abstention F1 falls once conflicts are resolved because fewer questions should be abstained on.
 
+## Known failure modes and limitations
+
+- **Multi-claim passages lower detection precision.** The paper saw precision fall from 92% to 82%. This engine compares aligned sentences instead of whole chunks, which helps, but a chunk with many claims has more chances of a false alarm.
+- **Resolution is per chunk.** `keep_new` retires the whole old chunk, including facts the revision never mentions.
+- **List-wise reranking is slow.** It costs one long LLM call per window (one for a pool of 20, more for larger pools), against one batched forward pass for the cross-encoder.
+- **Documents need a `subject`.** Without one, figures for two different companies can be flagged as a contradiction. With a wrong one, real conflicts are skipped.
+- **Retrieval-time warnings are noisy.** 53 of the 80 correct answers given with the check on still carried a conflict warning, although every real conflict had been resolved. The model sometimes compares unrelated figures, such as leave days with notice days.
+- **Conflicts can be missed.** Pairs under `tau_s` never reach the NLI model, so contradictions in very different wording or needing arithmetic get through.
+- **The fiscal-year guard is a rule.** Sentences naming different years are not compared unless the year is the only difference. A dispute about both a date and another value can be missed.
+- **`tau_c` needs calibration.** The paper found that its judge's confidence never fell near 0.40, so the threshold did nothing. Fit a temperature before trusting a threshold.
+- **Small LLMs break the JSON contract.** In the real run, 30 of 200 outputs from the 1.7B model were malformed or self-contradictory JSON (conflict check on). The engine abstains instead of repairing it, and the evaluation reports these as `generation_errors`, because an abstention caused by a failure still counts as an abstention. Grammar-constrained decoding is the proper fix and is not implemented.
+- **Grounded is not the same as relevant.** The verifier confirms a claim is in its citation, not that it answers the question.
+- **Injection flags are heuristic.** The regex misses paraphrases, and a real LLM may still follow text inside an evidence block.
+- **Stripping joiners can change text.** Zero-width joiners affect the display of some Indic conjuncts and emoji. Visible punctuation inside `U+200B–U+2060`, such as dashes and curly quotes, is kept on purpose: deleting it would turn "10–20%" into "1020%".
+- **Scale.** Dense search is brute force in memory, and conflict checks run on the single writer thread, so uploads queue behind each other. Run one process per database.

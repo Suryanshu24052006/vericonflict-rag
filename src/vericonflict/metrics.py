@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Sequence
-from dataclasses import asdict, dataclass
+from dataclasses import dataclass
 from enum import StrEnum
 
 import numpy as np
@@ -21,9 +21,6 @@ class JudgeSummary:
     error_count: int
     error_drop_rate: float
     missing_verdicts: int
-
-    def as_dict(self) -> dict[str, float]:
-        return asdict(self)
 
 
 def summarize_judge(scores: Sequence[JudgeScore]) -> JudgeSummary:

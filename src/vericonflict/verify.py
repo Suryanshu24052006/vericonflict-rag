@@ -28,7 +28,6 @@ class ClaimStatus(StrEnum):
     UNSUPPORTED = "unsupported"
     CONTRADICTED = "contradicted"
     BAD_CITATION = "bad_citation"
-    MISSING_VERDICT = "missing_verdict"
 
 
 @dataclass(frozen=True)

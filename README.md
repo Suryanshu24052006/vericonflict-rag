@@ -40,32 +40,6 @@ These results assume a reviewer who always resolves conflicts correctly and docu
 - **Scores itself honestly.** The evaluator fixes all five defects reported in [ragas issue 2992](https://github.com/vibrantlabsai/ragas/issues/2992), each with a regression test.
 - **Forgets people on request.** Erasure removes a person's text from the database files and keeps only an anonymous, tamper-evident log, modelled on India's DPDP rules. See the [legal caveat](DESIGN.md#erasure-and-audit-under-indias-dpdp-rules).
 
-```mermaid
-flowchart TD
-    subgraph Ingestion
-        U[Upload] --> S[Strip invisible characters]
-        S --> C[Sentence-aligned chunks, max 1000 chars]
-        C --> N[Nearest sentences in other files, cosine >= tau_s]
-        N --> D{NLI contradiction >= tau_c?}
-        D -- no --> A[(Active chunks)]
-        D -- yes --> P[Pending: hidden from retrieval]
-        P --> H[Human resolves] --> A
-    end
-    subgraph Query
-        Q[Question] --> R[BM25 + dense, RRF]
-        A --> R
-        R --> K[Rerank: dense / cross-encoder / list-wise LLM]
-        K --> W[Advisory conflict warnings]
-        W --> G[LLM: strict JSON claims with citations]
-        G --> V{Supported by citation and not contradicted?}
-        V -- yes --> O[Answer]
-        V -- no --> X[Abstain]
-    end
-    O --> L[(Hash-chained audit log)]
-    X --> L
-    H --> L
-```
-
 **Built with** Python, FastAPI, SQLite (FTS5, WAL), Pydantic v2, PyTorch, Hugging Face Transformers. No LangChain or LlamaIndex.
 
 ## Try it
@@ -79,21 +53,16 @@ vericonflict-api                         # http://127.0.0.1:8000/docs
 
 The default backend uses small deterministic stubs and downloads nothing. For real models, run `pip install -e ".[ml]"` and set `VERICONFLICT_BACKEND=hf`. Set `VERICONFLICT_API_KEY` before exposing the API: without it, anyone who can reach the port can use it, including the erase route.
 
-## Known failure modes and limitations
+## Limitations
 
-- **Multi-claim passages lower detection precision.** The paper saw precision fall from 92% to 82%. This engine compares aligned sentences instead of whole chunks, which helps, but a chunk with many claims has more chances of a false alarm.
-- **Resolution is per chunk.** `keep_new` retires the whole old chunk, including facts the revision never mentions.
-- **List-wise reranking is slow.** It costs one long LLM call per window (one for a pool of 20, more for larger pools), against one batched forward pass for the cross-encoder.
-- **Documents need a `subject`.** Without one, figures for two different companies can be flagged as a contradiction. With a wrong one, real conflicts are skipped.
-- **Retrieval-time warnings are noisy.** 53 of the 80 correct answers given with the check on still carried a conflict warning, although every real conflict had been resolved. The model sometimes compares unrelated figures, such as leave days with notice days.
-- **Conflicts can be missed.** Pairs under `tau_s` never reach the NLI model, so contradictions in very different wording or needing arithmetic get through.
-- **The fiscal-year guard is a rule.** Sentences naming different years are not compared unless the year is the only difference. A dispute about both a date and another value can be missed.
-- **`tau_c` needs calibration.** The paper found that its judge's confidence never fell near 0.40, so the threshold did nothing. Fit a temperature before trusting a threshold.
-- **Small LLMs break the JSON contract.** In the real run, 30 of 200 outputs from the 1.7B model were malformed or self-contradictory JSON (conflict check on). The engine abstains instead of repairing it, and the evaluation reports these as `generation_errors`, because an abstention caused by a failure still counts as an abstention. Grammar-constrained decoding is the proper fix and is not implemented.
-- **Grounded is not the same as relevant.** The verifier confirms a claim is in its citation, not that it answers the question.
-- **Injection flags are heuristic.** The regex misses paraphrases, and a real LLM may still follow text inside an evidence block.
-- **Stripping joiners can change text.** Zero-width joiners affect the display of some Indic conjuncts and emoji. Visible punctuation inside `U+200B–U+2060`, such as dashes and curly quotes, is kept on purpose: deleting it would turn "10–20%" into "1020%".
-- **Scale.** Dense search is brute force in memory, and conflict checks run on the single writer thread, so uploads queue behind each other. Run one process per database.
+- **The benchmark is synthetic,** and the simulated reviewer never makes a mistake.
+- **Documents need a `subject`.** Without one, figures for two companies can be flagged as a contradiction. With a wrong one, real conflicts are skipped.
+- **Conflicts can be missed** when the wording is very different or the contradiction needs arithmetic.
+- **Warnings are noisy.** 53 of the 80 correct answers still carried a conflict warning, although every real conflict had been resolved.
+- **Small models break the JSON format.** 30 of 200 outputs were unusable. The engine abstains on them.
+- **Grounded is not the same as relevant.** The verifier confirms that a claim is in its citation, not that it answers the question.
+
+The [design notes](DESIGN.md#known-failure-modes-and-limitations) have the full list, with causes.
 
 ## Licence
 
